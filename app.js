@@ -537,23 +537,25 @@ const RA = (arr, comp) => (arr || []).map(x => comp ? RC(x) : R(x));
 const WaitForSeconds = s => s;
 
 class Test {
-  // Web version of the window buttons (UserOption):
-  //  - not fullscreen: original "Maximun" button -> enter fullscreen
-  //  - fullscreen:     original "WinMode" button -> leave fullscreen
-  //  - "Minimum" is kept only as an invisible spacer so the buttons keep their original 3-slot size
-  //  - "Exit" (X) becomes a speaker button that turns the game sound on/off
+  // Web version of the window buttons (UserOption), left to right:
+  //  [Minimum -> sound on/off (speaker)] [Maximun / WinMode -> fullscreen toggle] [Exit -> main menu (house)]
+  //  - not fullscreen: original "Maximun" button enters fullscreen
+  //  - fullscreen:     original "WinMode" button leaves fullscreen
+  //  - house button opens the original "메인메뉴로 이동하시겠습니까 ?" popup (same as the Esc key)
   constructor(n, f) {
     this.MaxButton = R(f.MaxButton); this.WinModeButton = R(f.WinModeButton); this.box = this.MaxButton.parent;
     this.MinButton = this.box.children.find(c => /^Minimum$/i.test(c.name)); this.ExitButton = this.box.children.find(c => /^Exit$/i.test(c.name));
   }
   Start() {
-    const box = this.box, sp = this.MinButton;
-    sp.SetActive(true); sp.el.style.visibility = 'hidden'; sp.el.style.pointerEvents = 'none';
-    box.children = [sp, this.WinModeButton, this.MaxButton, this.ExitButton].concat(box.children.filter(c => ![sp, this.WinModeButton, this.MaxButton, this.ExitButton].includes(c)));
+    const box = this.box, order = [this.MinButton, this.WinModeButton, this.MaxButton, this.ExitButton];
+    this.MinButton.SetActive(true);
+    box.children = order.concat(box.children.filter(c => !order.includes(c)));
     for (const c of box.children) box.el.appendChild(c.el);
-    // speaker icon replaces the X
-    const ex = this.ExitButton; ex.children.forEach(c => c.el.style.display = 'none');
-    if (ex.gfx) { ex.gfx.style.cssText = ''; ex.gfx.classList.add('r'); ex.gfx.style.backgroundRepeat = 'no-repeat'; ex.gfx.style.backgroundPosition = 'center'; ex.gfx.style.backgroundSize = 'contain'; }
+    for (const b of [this.MinButton, this.ExitButton]) {
+      b.children.forEach(c => c.el.style.display = 'none');
+      if (b.gfx) { b.gfx.style.cssText = ''; b.gfx.classList.add('r'); b.gfx.style.backgroundRepeat = 'no-repeat'; b.gfx.style.backgroundPosition = 'center'; b.gfx.style.backgroundSize = 'contain'; }
+    }
+    if (this.ExitButton.gfx) { this.ExitButton.gfx.style.backgroundImage = `url("${homeIcon()}")`; this.ExitButton.gfx.title = '메인메뉴'; }
     this.sync = () => { if (S && !S.dead && this.box.scene === S) this.refresh(); };
     document.addEventListener('fullscreenchange', this.sync); document.addEventListener('webkitfullscreenchange', this.sync);
     this.refresh();
@@ -561,12 +563,16 @@ class Test {
   isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
   refresh() {
     const full = this.isFull(); this.WinModeButton.SetActive(full); this.MaxButton.SetActive(!full); this.box.relayout();
-    if (this.ExitButton.gfx) { this.ExitButton.gfx.style.backgroundImage = `url("${speakerIcon(MUTED)}")`; this.ExitButton.gfx.title = MUTED ? '소리 켜기' : '소리 끄기'; }
+    if (this.MinButton.gfx) { this.MinButton.gfx.style.backgroundImage = `url("${speakerIcon(MUTED)}")`; this.MinButton.gfx.title = MUTED ? '소리 켜기' : '소리 끄기'; }
   }
-  button01() {}                                                                                                   // Minimum (spacer)
-  button02() { try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} }   // WinMode
+  button01() { setMuted(!MUTED); this.refresh(); }                                                               // Minimum -> sound on/off
+  button02() { try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} }   // WinMode -> leave fullscreen
   button04() { const el = document.documentElement; try { const p = (el.requestFullscreen || el.webkitRequestFullscreen).call(el); if (p && p.catch) p.catch(() => {}); } catch (e) {} } // Maximun
-  button03() { setMuted(!MUTED); this.refresh(); }                                                               // Exit -> sound on/off
+  button03() { const m = S.scripts.find(x => x instanceof GreenManager || x instanceof BlackManager); if (m && !m.PopUp.activeSelf) m.PopUpOnClick('메인메뉴로 이동하시겠습니까 ?'); } // Exit -> main menu popup
+}
+function homeIcon() {
+  const svg = '<path d="M24 7L5 23h5v17h11V30h6v10h11V23h5z" fill="#fff" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/>';
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">${svg}</svg>`);
 }
 function speakerIcon(muted) {
   const body = '<path d="M6 18h8l10-8v28l-10-8H6z" fill="#fff"/>';
