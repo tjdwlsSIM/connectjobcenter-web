@@ -15,14 +15,17 @@ const FONT = { 'Maplestory OTF Bold': '"Maplestory OTF Bold",sans-serif', 'Nanum
 const BUILTIN_WHITE = new Set(['Background', 'UISprite', 'UIMask', 'Knob', 'InputFieldBackground', 'Checkmark', 'DropdownArrow']);
 
 /* ---------------- audio ---------------- */
+let MUTED = (() => { try { return localStorage.getItem('Muted') === '1'; } catch (e) { return false; } })();
+const LIVE = new Set();
+function setMuted(m) { MUTED = m; try { localStorage.setItem('Muted', m ? '1' : '0'); } catch (e) {} for (const a of Object.values(AUDIO)) a.muted = m; for (const a of LIVE) a.muted = m; }
 const AUDIO = {};
 const CLIP = { 'Beep': 'snd/beep.mp3', '123': 'snd/fire.mp3', '117801__zimbot__artillerytankfiresynthetic3': 'snd/hit.mp3', 'Blue Skies - Silent Partner': 'snd/bgm.mp3' };
 function audioFor(src) { if (!AUDIO[src]) { const a = new Audio(src); a.preload = 'auto'; AUDIO[src] = a; } return AUDIO[src]; }
 function playSource(c) {
   const src = CLIP[c.clip]; if (!src) return;
   try {
-    if (c.loop) { const a = audioFor(src); a.loop = true; a.volume = c.volume; a.currentTime = 0; const p = a.play(); if (p) p.catch(() => {}); c._a = a; }
-    else { const a = new Audio(src); a.volume = Math.min(1, c.volume); const p = a.play(); if (p) p.catch(() => {}); c._a = a; }
+    if (c.loop) { const a = audioFor(src); a.loop = true; a.volume = c.volume; a.muted = MUTED; a.currentTime = 0; const p = a.play(); if (p) p.catch(() => {}); c._a = a; }
+    else { const a = new Audio(src); a.volume = Math.min(1, c.volume); a.muted = MUTED; LIVE.add(a); a.onended = () => LIVE.delete(a); const p = a.play(); if (p) p.catch(() => {}); c._a = a; }
   } catch (e) {}
 }
 function stopSource(c) { if (c._a && c.loop) { c._a.pause(); } }
@@ -534,12 +537,42 @@ const RA = (arr, comp) => (arr || []).map(x => comp ? RC(x) : R(x));
 const WaitForSeconds = s => s;
 
 class Test {
-  constructor(n, f) { this.MaxButton = R(f.MaxButton); this.WinModeButton = R(f.WinModeButton); }
-  Start() { const st = localStorage_get('WindowState', 'Max'); if (st === 'Max') { this.WinModeButton.SetActive(true); this.MaxButton.SetActive(false); } else { this.WinModeButton.SetActive(false); this.MaxButton.SetActive(true); } }
-  button01() {}
-  button02() { try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {} this.WinModeButton.SetActive(false); this.MaxButton.SetActive(true); }
-  button04() { try { document.documentElement.requestFullscreen().catch(() => {}); } catch (e) {} this.WinModeButton.SetActive(true); this.MaxButton.SetActive(false); }
-  button03() { LoadScene('Intro'); }
+  // Web version of the window buttons (UserOption):
+  //  - not fullscreen: original "Maximun" button -> enter fullscreen
+  //  - fullscreen:     original "Minimum" button -> leave fullscreen
+  //  - "WinMode" is kept only as an invisible spacer so the buttons keep their original 3-slot size
+  //  - "Exit" (X) becomes a speaker button that turns the game sound on/off
+  constructor(n, f) {
+    this.MaxButton = R(f.MaxButton); this.WinModeButton = R(f.WinModeButton); this.box = this.MaxButton.parent;
+    this.MinButton = this.box.children.find(c => /^Minimum$/i.test(c.name)); this.ExitButton = this.box.children.find(c => /^Exit$/i.test(c.name));
+  }
+  Start() {
+    const box = this.box, sp = this.WinModeButton;
+    sp.SetActive(true); sp.el.style.visibility = 'hidden'; sp.el.style.pointerEvents = 'none';
+    box.children = [sp, this.MinButton, this.MaxButton, this.ExitButton].concat(box.children.filter(c => ![sp, this.MinButton, this.MaxButton, this.ExitButton].includes(c)));
+    for (const c of box.children) box.el.appendChild(c.el);
+    // speaker icon replaces the X
+    const ex = this.ExitButton; ex.children.forEach(c => c.el.style.display = 'none');
+    if (ex.gfx) { ex.gfx.style.cssText = ''; ex.gfx.classList.add('r'); ex.gfx.style.backgroundRepeat = 'no-repeat'; ex.gfx.style.backgroundPosition = 'center'; ex.gfx.style.backgroundSize = 'contain'; }
+    this.sync = () => { if (S && !S.dead && this.box.scene === S) this.refresh(); };
+    document.addEventListener('fullscreenchange', this.sync); document.addEventListener('webkitfullscreenchange', this.sync);
+    this.refresh();
+  }
+  isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  refresh() {
+    const full = this.isFull(); this.MinButton.SetActive(full); this.MaxButton.SetActive(!full); this.box.relayout();
+    if (this.ExitButton.gfx) { this.ExitButton.gfx.style.backgroundImage = `url("${speakerIcon(MUTED)}")`; this.ExitButton.gfx.title = MUTED ? '소리 켜기' : '소리 끄기'; }
+  }
+  button01() { try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} }   // Minimum
+  button02() {}                                                                                                   // WinMode (spacer)
+  button04() { const el = document.documentElement; try { const p = (el.requestFullscreen || el.webkitRequestFullscreen).call(el); if (p && p.catch) p.catch(() => {}); } catch (e) {} } // Maximun
+  button03() { setMuted(!MUTED); this.refresh(); }                                                               // Exit -> sound on/off
+}
+function speakerIcon(muted) {
+  const body = '<path d="M6 18h8l10-8v28l-10-8H6z" fill="#fff"/>';
+  const on = '<path d="M30 16c3 2.4 4.6 5.2 4.6 8s-1.6 5.6-4.6 8M34.5 11c5 3.6 7.5 8.2 7.5 13s-2.5 9.4-7.5 13" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/>';
+  const off = '<path d="M31 17l11 14M42 17L31 31" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round"/>';
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">${body}${muted ? off : on}</svg>`);
 }
 function localStorage_get(k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } }
 
