@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>커넥트직무교구</title>
+<style>
+/* Faithful web port of the original Unity build: every rect, sprite, colour and string below comes from
+   the original scene files (scenes.json) and is laid out with Unity's RectTransform rules. */
+@font-face{font-family:"Maplestory OTF Bold";src:url(font/maple-bold.woff2) format("woff2");font-display:block}
+@font-face{font-family:"NanumBarunGothicBold";src:url(font/nbg-bold.woff2) format("woff2");font-display:block}
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{-webkit-user-select:none;user-select:none;touch-action:none;-webkit-tap-highlight-color:transparent}
+#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;overflow:hidden;background:#314d79;transform-origin:50% 50%}
+.layer{position:absolute;left:0;top:0;width:1920px;height:1080px;pointer-events:none}
+.u{position:absolute;pointer-events:none;box-sizing:border-box}
+.g{position:absolute;inset:0;pointer-events:none;background-repeat:no-repeat}
+.g.r{pointer-events:auto}
+.t{position:absolute;inset:0;display:flex;pointer-events:none;color:#fff;line-height:1.16;white-space:pre-wrap;overflow-wrap:anywhere}
+.t.r{pointer-events:auto}
+.t span{display:block;max-width:100%}
+.hov{filter:brightness(.96)}
+.prs{filter:brightness(.78)}
+#fx{position:absolute;left:0;top:0;width:1920px;height:1080px;pointer-events:none}
+#blocker{position:absolute;inset:0;display:none;pointer-events:auto}
+#tap{position:absolute;inset:0;display:none;place-items:center;background:rgba(0,0,0,.55);color:#fff;font:700 44px "NanumBarunGothicBold",sans-serif;cursor:pointer;z-index:99999}
+</style>
+</head>
+<body>
+<div id="stage"><div id="tap">화면을 클릭하면 시작합니다</div></div>
+<script src="app.js"></script>
+</body>
+</html>
