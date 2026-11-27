@@ -288,7 +288,7 @@ function dropdownOpen(c) {
   if (!tmpl) return;
   dropdownClose();
   const content = findPath(tmpl, ['Viewport', 'Content']); const item = content.find('Item');
-  const H = item.sd[1]; const n = c.options.length; const pad = content.sd[1] - H;
+  const H = item.d.sd[1]; const n = c.options.length; const pad = content.d.sd[1] - H; // always measure from the original template, not the previous opening
   for (const x of content.children.filter(c => c._dd)) { x.el.remove(); S.all.splice(S.all.indexOf(x), 1); }
   content.children = content.children.filter(c => !c._dd);
   item.SetActive(false);
@@ -539,17 +539,17 @@ const WaitForSeconds = s => s;
 class Test {
   // Web version of the window buttons (UserOption):
   //  - not fullscreen: original "Maximun" button -> enter fullscreen
-  //  - fullscreen:     original "Minimum" button -> leave fullscreen
-  //  - "WinMode" is kept only as an invisible spacer so the buttons keep their original 3-slot size
+  //  - fullscreen:     original "WinMode" button -> leave fullscreen
+  //  - "Minimum" is kept only as an invisible spacer so the buttons keep their original 3-slot size
   //  - "Exit" (X) becomes a speaker button that turns the game sound on/off
   constructor(n, f) {
     this.MaxButton = R(f.MaxButton); this.WinModeButton = R(f.WinModeButton); this.box = this.MaxButton.parent;
     this.MinButton = this.box.children.find(c => /^Minimum$/i.test(c.name)); this.ExitButton = this.box.children.find(c => /^Exit$/i.test(c.name));
   }
   Start() {
-    const box = this.box, sp = this.WinModeButton;
+    const box = this.box, sp = this.MinButton;
     sp.SetActive(true); sp.el.style.visibility = 'hidden'; sp.el.style.pointerEvents = 'none';
-    box.children = [sp, this.MinButton, this.MaxButton, this.ExitButton].concat(box.children.filter(c => ![sp, this.MinButton, this.MaxButton, this.ExitButton].includes(c)));
+    box.children = [sp, this.WinModeButton, this.MaxButton, this.ExitButton].concat(box.children.filter(c => ![sp, this.WinModeButton, this.MaxButton, this.ExitButton].includes(c)));
     for (const c of box.children) box.el.appendChild(c.el);
     // speaker icon replaces the X
     const ex = this.ExitButton; ex.children.forEach(c => c.el.style.display = 'none');
@@ -560,11 +560,11 @@ class Test {
   }
   isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
   refresh() {
-    const full = this.isFull(); this.MinButton.SetActive(full); this.MaxButton.SetActive(!full); this.box.relayout();
+    const full = this.isFull(); this.WinModeButton.SetActive(full); this.MaxButton.SetActive(!full); this.box.relayout();
     if (this.ExitButton.gfx) { this.ExitButton.gfx.style.backgroundImage = `url("${speakerIcon(MUTED)}")`; this.ExitButton.gfx.title = MUTED ? '소리 켜기' : '소리 끄기'; }
   }
-  button01() { try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} }   // Minimum
-  button02() {}                                                                                                   // WinMode (spacer)
+  button01() {}                                                                                                   // Minimum (spacer)
+  button02() { try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {} }   // WinMode
   button04() { const el = document.documentElement; try { const p = (el.requestFullscreen || el.webkitRequestFullscreen).call(el); if (p && p.catch) p.catch(() => {}); } catch (e) {} } // Maximun
   button03() { setMuted(!MUTED); this.refresh(); }                                                               // Exit -> sound on/off
 }
