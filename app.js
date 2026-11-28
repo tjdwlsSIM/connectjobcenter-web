@@ -527,7 +527,7 @@ stage.addEventListener('pointerup', e => {
   }
   pressNode = null;
 });
-const KEYMAP = { ' ': 32, 'Escape': 27, 'ArrowUp': 273, 'ArrowDown': 274, 'F12': 293 };
+const KEYMAP = { ' ': 32, 'Escape': 27, 'Backspace': 8, 'ArrowUp': 273, 'ArrowDown': 274, 'F12': 293 };
 function keyCode(e) {
   if (KEYMAP[e.key] != null) return KEYMAP[e.key];
   if (/^Digit\d$/.test(e.code)) return 48 + (+e.code[5]);
@@ -726,8 +726,23 @@ class IntroManager {
     this.Passward = ''; this.PasswardInputText = ''; this.PasswardInputCount = 0; this.KeyPadNumner = RA(f.KeyPadNumner, true);
     this.isTyping = false; this.CheckLogo = R(f.CheckLogo); this.LoadingBar = R(f.LoadingBar);
   }
-  Start() { Time.timeScale = 1.7; }
+  Start() {
+    Time.timeScale = 1.7;
+    // web addition: the empty bottom-right key of the keypad becomes a "지우기" (delete last digit) key
+    const row = S.all.find(n => n.name === 'Panel (3)' && n.parent && n.parent.name === 'PasswardKeyPad');
+    const key = row && row.children[2];
+    if (key && key.comps.Button) {
+      key.comps.Button.interactable = 1;
+      key.comps.Button.onClick = [{ t: 'IntroManager', m: 'PasswardDeleteOnclick', mode: 1 }];
+      const label = key.children[0]; if (label && label.comps.Text) { label.comps.Text.MaxSize = 30; label.setText('지우기'); }
+    }
+  }
   Update() { if (this.isTyping) this.KeyPadTyping(); }
+  PasswardDeleteOnclick() {
+    if (!this.isTyping || this.PasswardInputCount <= 0 || this.PasswardInputCount >= 4) return;
+    this.PasswardInputCount--; this.PasswardInputText = (this.PasswardInputText || '').slice(0, -1);
+    this.PasswardCircle[this.PasswardInputCount].SetActive(false);
+  }
   MovetoGreen() { this.PasswardPage.SetActive(true); this.Passward = '2207'; this.isTyping = true; }
   MovetoBlack() { this.PasswardPage.SetActive(true); this.Passward = '0208'; this.isTyping = true; }
   PasswardInputOnclick(InputNumber) {
@@ -761,6 +776,7 @@ class IntroManager {
   KeyPadTyping() {
     for (let d = 1; d <= 9; d++) if (GetKeyDown(256 + d) || GetKeyDown(48 + d)) { this.PasswardInputOnclick(String(d)); return; }
     if (GetKeyDown(256) || GetKeyDown(48)) this.PasswardInputOnclick('0');
+    if (GetKeyDown(8)) this.PasswardDeleteOnclick();   // Backspace
   }
 }
 
