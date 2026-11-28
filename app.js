@@ -330,28 +330,39 @@ function dropdownOpen(c) {
   blocker.style.display = 'block';
 }
 /* Web addition: type any angle from 30 to 60 under the 30/45/60 list of the angle menu */
-let lastPointerType = 'mouse';
+let lastPointerType = 'mouse', pointerIsDown = false;
+addEventListener('pointerdown', () => { pointerIsDown = true; }, true);
+addEventListener('pointerup', () => { pointerIsDown = false; }, true);
+addEventListener('pointercancel', () => { pointerIsDown = false; }, true);
 function addAngleInput(tmpl, ctrl) {
   const inp = document.createElement('input');
   inp.className = 'angle-input'; inp.type = 'text'; inp.inputMode = 'numeric'; inp.maxLength = 2; inp.autocomplete = 'off';
   inp.placeholder = '30~60'; inp.setAttribute('aria-label', '각도 직접 입력 (30~60)'); inp.enterKeyHint = 'done';
   inp.value = String(Math.round(ctrl.shotAngle));
   tmpl.el.appendChild(inp);
+  const valid = () => { const v = parseInt(inp.value, 10); return v >= 30 && v <= 60 ? v : null; };
+  inp._apply = () => { const v = valid(); if (v !== null && !ctrl.isShot) setAngleDirect(ctrl, v); };   // used when closing by an outside tap/click
   const apply = close => {
-    const v = parseInt(inp.value, 10);
-    if (!(v >= 30 && v <= 60)) { inp.classList.remove('bad'); void inp.offsetWidth; inp.classList.add('bad'); return false; }
-    if (!ctrl.isShot) setAngleDirect(ctrl, v);
-    if (close) dropdownClose();
+    if (valid() === null) { inp.classList.remove('bad'); void inp.offsetWidth; inp.classList.add('bad'); return false; }
+    if (close) dropdownClose(); else inp._apply();
     return true;
   };
+  // phone keyboards' "done" button only blurs the field: treat that like tapping outside
+  inp.addEventListener('blur', () => { if (!pointerIsDown && !inp._closing && openDD && openDD.tmpl === tmpl) setTimeout(() => { if (!inp._closing && inp.isConnected) dropdownClose(); }, 0); });
   inp.addEventListener('input', () => { inp.value = inp.value.replace(/[^0-9]/g, '').slice(0, 2); inp.classList.remove('bad'); });
-  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); apply(true); } else if (e.key === 'Escape') { e.preventDefault(); dropdownClose(); } });
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); apply(true); } else if (e.key === 'Escape') { e.preventDefault(); dropdownClose(false); } });
   inp.addEventListener('keyup', e => e.stopPropagation());
   if (lastPointerType === 'mouse') setTimeout(() => { inp.focus(); inp.select(); }, 0);
 }
-function dropdownClose() {
+function dropdownClose(applyTyped = true) {
   if (!openDD) return; const { tmpl, chain } = openDD;
-  const inp = tmpl.el.querySelector('.angle-input'); if (inp) { if (document.activeElement === inp) inp.blur(); inp.remove(); }
+  const inp = tmpl.el.querySelector('.angle-input');
+  if (inp) {
+    inp._closing = true;
+    if (applyTyped && inp._apply) inp._apply();             // clicking/tapping outside keeps the typed angle (no Enter needed)
+    if (document.activeElement === inp) inp.blur();          // also hides the phone keyboard
+    inp.remove();
+  }
   tmpl.SetActive(false); chain.forEach(x => x.el.style.zIndex = '');
   openDD = null; blocker.style.display = 'none';
 }
@@ -491,7 +502,7 @@ stage.addEventListener('pointerup', e => {
   if (pressNode && tg && tg.n === pressNode.n) {
     if (tg.kind === 'button') invoke(tg.c.onClick);
     else if (tg.kind === 'dropdown') { if (openDD && openDD.c === tg.c) dropdownClose(); else dropdownOpen(tg.c); }
-    else if (tg.kind === 'item') { const c = tg.n._dd, i = tg.n._ddIndex; dropdownClose(); dropdownSet(c, i); }
+    else if (tg.kind === 'item') { const c = tg.n._dd, i = tg.n._ddIndex; dropdownClose(false); dropdownSet(c, i); }
   }
   pressNode = null;
 });
