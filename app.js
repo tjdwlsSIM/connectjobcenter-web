@@ -686,6 +686,9 @@ class Test {
   }
   Start() {
     const box = this.box, order = [this.MinButton, this.WinModeButton, this.MaxButton, this.ExitButton];
+    // web: icons a bit bigger (x1.4) — the bar keeps its width (so it doesn't cover the menus to its left) and grows downward
+    const BTN_SCALE = 1.4, bh = box.amax[1] - box.amin[1];
+    box.amin = [box.amin[0], box.amax[1] - bh * BTN_SCALE];
     this.MinButton.SetActive(true);
     box.children = order.concat(box.children.filter(c => !order.includes(c)));
     for (const c of box.children) box.el.appendChild(c.el);
@@ -696,7 +699,7 @@ class Test {
     if (this.ExitButton.gfx) { this.ExitButton.gfx.style.backgroundImage = `url("${homeIcon()}")`; this.ExitButton.gfx.title = '메인메뉴'; }
     this.sync = () => { if (S && !S.dead && this.box.scene === S) this.refresh(); };
     document.addEventListener('fullscreenchange', this.sync); document.addEventListener('webkitfullscreenchange', this.sync);
-    this.refresh();
+    if (box.parent && box.parent.pw > 0) box.parent.relayout(); this.refresh();
   }
   isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
   refresh() {
