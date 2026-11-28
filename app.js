@@ -369,6 +369,10 @@ function addAngleInput(tmpl, ctrl) {
   inp.addEventListener('input', () => { inp.value = inp.value.replace(/[^0-9]/g, '').slice(0, 2); inp.classList.remove('bad'); });
   inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); apply(true); } else if (e.key === 'Escape') { e.preventDefault(); dropdownClose(false); } });
   inp.addEventListener('keyup', e => e.stopPropagation());
+  // touch: put the text cursor right after the number (browsers otherwise drop it where the finger landed / at the start)
+  const caretEnd = () => { const n = inp.value.length; try { inp.setSelectionRange(n, n); } catch (e) {} };
+  inp.addEventListener('focus', () => { if (lastPointerType !== 'mouse') { caretEnd(); setTimeout(caretEnd, 0); setTimeout(caretEnd, 80); } });
+  inp.addEventListener('click', () => { if (lastPointerType !== 'mouse') caretEnd(); });
   if (lastPointerType === 'mouse') setTimeout(() => { inp.focus(); inp.select(); }, 0);
 }
 function dropdownClose(applyTyped = true) {
