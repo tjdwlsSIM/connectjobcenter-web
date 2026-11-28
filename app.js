@@ -4,8 +4,24 @@
 {
 'use strict';
 const stage = document.getElementById('stage');
-function fit() { const s = Math.min(innerWidth / 1920, innerHeight / 1080); stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
-new ResizeObserver(fit).observe(document.body); fit();
+/* ---- adaptive screen: keep the original 1920x1080 layout, scale it to the window.
+   On a portrait phone the stage is turned 90 degrees so the game still fills the screen. ---- */
+const VIEW = { s: 1, rot: false };
+function viewSize() { const vv = window.visualViewport; return vv ? [vv.width, vv.height] : [innerWidth, innerHeight]; }
+function fit() {
+  const [W, H] = viewSize(); const rot = H > W * 1.05;
+  const s = rot ? Math.min(H / 1920, W / 1080) : Math.min(W / 1920, H / 1080);
+  VIEW.s = s; VIEW.rot = rot;
+  stage.style.transform = `translate(-50%,-50%) ${rot ? 'rotate(90deg) ' : ''}scale(${s})`;
+}
+new ResizeObserver(fit).observe(document.body); addEventListener('orientationchange', () => setTimeout(fit, 250));
+if (window.visualViewport) visualViewport.addEventListener('resize', fit); fit();
+// screen (client) coordinates -> stage coordinates (1920x1080, y down), aware of the portrait rotation
+function clientToStage(cx, cy) {
+  const [W, H] = viewSize(); const ox = cx - W / 2, oy = cy - H / 2, s = VIEW.s;
+  return VIEW.rot ? [960 + oy / s, 540 - ox / s] : [960 + ox / s, 540 + oy / s];
+}
+function stageRectOf(el) { const r = el.getBoundingClientRect(); const a = clientToStage(r.left, r.top), b = clientToStage(r.right, r.bottom); return { x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) }; }
 
 let DATA = null, ASSETS = null;
 const SCENES = { Intro: 'level0', Green: 'level1', Black: 'level2', Loading: 'level3' };
@@ -350,8 +366,38 @@ function invoke(calls, dynArg) {
 
 /* ---------------- pointer input (UI raycast via DOM) ---------------- */
 const Input = { keys: new Set(), down: new Set(), up: new Set(), mouse: [0, 0], mDown: false, mUp: false, mHeld: false };
-function stagePoint(e) { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * 1920, (e.clientY - r.top) / r.height * 1080]; }
-let pressNode = null, dragSlider = null, hoverG = null;
+function stagePoint(e) { return clientToStage(e.clientX, e.clientY); }
+let pressNode = null, dragSlider = null, hoverG = null, firePointer = null, aimPointer = null, fireStart = 0;
+const LONG_PRESS_MS = 250;
+const AIM = { on: false, ctrl: null };
+function ballCtrl() { return S && S.scripts.find(x => x instanceof BallController || x instanceof P_BallController); }
+// the visible tank of this scene (Black: Tank, Green: N_Tank or P_Tank), with a generous touch margin
+function onTank(ctrl, p) {
+  const tanks = ctrl instanceof P_BallController ? [ctrl.N_Tank, ctrl.P_Tank] : [S.scripts.find(x => x instanceof BlackManager)?.Tank];
+  return tanks.some(t => { if (!t || !t.activeInHierarchy) return false; const r = stageRectOf(t.el); const m = 50; return p[0] > r.x0 - m && p[0] < r.x1 + m && p[1] > r.y0 - m && p[1] < r.y1 + m; });
+}
+// angle follows the finger direction from the cannon (30-60 deg, 1 deg steps)
+function aimUpdate(e) {
+  const c = AIM.ctrl; if (!c || c.isShot) return;
+  const p = stagePoint(e), o = c.Bullet.position, ox = 960 + o[0] - S.cam[0], oy = 540 - (o[1] - S.cam[1]);
+  const dx = p[0] - ox, dy = oy - p[1]; if (Math.hypot(dx, dy) < 60) return;
+  setAngleDirect(c, Math.max(30, Math.min(60, Math.round(Math.atan2(dy, Math.max(1, dx)) * 180 / Math.PI))));
+}
+// same effect as the arrow keys in the original Update(), minus the Green dropdown quirk
+function setAngleDirect(c, a) {
+  if (a === c.shotAngle) return;
+  c.shotAngle = a; const dd = c.shotAngleDropdown; dd.value = Math.min(4, dd.options.length - 1);
+  c.shotAngleLable.setText(fmt00(a));
+  if (c instanceof BallController) c.setGravity(a > 45 ? 40 + (a - 45) * .2 : 40);
+}
+// true when the pointer hit the game world (world-space canvas or empty stage), not an overlay UI, popup or menu
+function isGameWorld(el) {
+  if (!S || !S.scripts.some(x => x instanceof BallController || x instanceof P_BallController)) return false;
+  if (el === stage || el === fxCanvas) return true;
+  while (el && !el._node) el = el.parentElement;
+  const n = el && el._node; if (!n) return false;
+  const r = n.root(); return !!(r && r.worldSpace);
+}
 function uiTarget(el) {
   while (el && !el._node) el = el.parentElement;
   let n = el && el._node; // walk up nodes to find a handler
@@ -367,7 +413,7 @@ function uiTarget(el) {
 }
 function sliderFromPointer(c, e) {
   const handle = S.byTr.get(c.handle); const area = handle ? handle.parent : c.node;
-  const r = area.el.getBoundingClientRect(); let t = (e.clientX - r.left) / r.width;
+  const r = stageRectOf(area.el), p = stagePoint(e); let t = (p[0] - r.x0) / Math.max(1, r.x1 - r.x0);
   // flipped (negative x scale) parents
   let n = area, flip = 1; while (n) { if (n.ls[0] < 0) flip *= -1; n = n.parent; } if (flip < 0) t = 1 - t;
   sliderSet(c, c.min + Math.max(0, Math.min(1, t)) * (c.max - c.min));
@@ -377,16 +423,42 @@ stage.addEventListener('pointerdown', e => {
   if (e.target === blocker) { dropdownClose(); return; }
   const tg = uiTarget(e.target);
   if (tg && tg.kind === 'slider') { dragSlider = tg.c; sliderFromPointer(tg.c, e); stage.setPointerCapture(e.pointerId); return; }
+  if (!tg && aimPointer === null && firePointer === null && isGameWorld(e.target)) {
+    const ctrl = ballCtrl();
+    if (ctrl && !ctrl.isShot && onTank(ctrl, stagePoint(e))) {           // touch the tank -> aim
+      aimPointer = e.pointerId; try { stage.setPointerCapture(e.pointerId); } catch (x) {}
+      AIM.on = true; AIM.ctrl = ctrl; aimUpdate(e); return;
+    }
+    firePointer = e.pointerId; fireStart = performance.now();          // elsewhere -> hold to charge
+    try { stage.setPointerCapture(e.pointerId); } catch (x) {}
+    if (!Input.keys.has(32)) { Input.keys.add(32); Input.down.add(32); }
+    return;
+  }
   pressNode = tg; if (tg && tg.c && tg.c.transition === 1) { const g = tg.n.gfx; if (g) g.classList.add('prs'); }
 });
 stage.addEventListener('pointermove', e => {
   Input.mouse = stagePoint(e); if (dragSlider) sliderFromPointer(dragSlider, e);
-  const tg = uiTarget(e.target); const g = tg && tg.kind === 'button' && tg.n.gfx;
+  if (aimPointer !== null && e.pointerId === aimPointer) { aimUpdate(e); return; }
+  const tg = e.pointerType === 'mouse' ? uiTarget(e.target) : null; const g = tg && tg.kind === 'button' && tg.n.gfx;
   if (hoverG && hoverG !== g) hoverG.classList.remove('hov'); if (g) { g.classList.add('hov'); hoverG = g; } else hoverG = null;
   stage.style.cursor = tg ? 'pointer' : '';
 });
+function releaseFire(e) {
+  if (aimPointer !== null && e.pointerId === aimPointer) { aimPointer = null; AIM.on = false; return true; }
+  if (firePointer === null || e.pointerId !== firePointer) return false;
+  firePointer = null; Input.keys.delete(32);
+  if (performance.now() - fireStart < LONG_PRESS_MS) {                 // a quick tap does not fire: cancel the charge
+    Input.down.delete(32); const c = ballCtrl();
+    if (c && !c.isShot) { c.BulletFlag = false; sliderSet(c.PowerSlier, 0); c.PowerSlierText.setText('0'); }
+  } else Input.up.add(32);
+  return true;
+}
+stage.addEventListener('contextmenu', e => e.preventDefault()); // long-press menu on phones
+['touchstart', 'touchmove', 'touchend'].forEach(t => stage.addEventListener(t, e => { if (e.cancelable) e.preventDefault(); }, { passive: false }));
+stage.addEventListener('pointercancel', e => { releaseFire(e); dragSlider = null; pressNode = null; });
 stage.addEventListener('pointerup', e => {
   Input.mouse = stagePoint(e); Input.mUp = true; Input.mHeld = false;
+  if (releaseFire(e)) return;
   if (dragSlider) { dragSlider = null; return; }
   document.querySelectorAll('.prs').forEach(x => x.classList.remove('prs'));
   const tg = uiTarget(e.target);
@@ -432,6 +504,14 @@ function fxUpdate(dt) {
   fx.clearRect(0, 0, 1920, 1080); fx.save(); fx.globalCompositeOperation = 'lighter';
   for (const p of parts) { const sx = 960 + p.x - S.cam[0], sy = 540 - (p.y - S.cam[1]); const z = p.sz * (1.4 - p.life / p.max * .6); fx.globalAlpha = Math.max(0, p.life / p.max); if (orb.complete) fx.drawImage(orb, sx - z / 2, sy - z / 2, z, z); }
   fx.restore();
+  if (AIM.on && AIM.ctrl && !AIM.ctrl.isShot) {
+    const o = AIM.ctrl.Bullet.position, ox = 960 + o[0] - S.cam[0], oy = 540 - (o[1] - S.cam[1]), r = AIM.ctrl.shotAngle * Math.PI / 180, L = 330;
+    fx.save(); fx.lineWidth = 8; fx.lineCap = 'round'; fx.setLineDash([22, 18]); fx.strokeStyle = 'rgba(255,255,255,.85)'; fx.shadowColor = 'rgba(0,0,0,.5)'; fx.shadowBlur = 6;
+    fx.beginPath(); fx.moveTo(ox, oy); fx.lineTo(ox + Math.cos(r) * L, oy - Math.sin(r) * L); fx.stroke(); fx.setLineDash([]);
+    fx.font = '64px "Maplestory OTF Bold", sans-serif'; fx.textAlign = 'left'; fx.textBaseline = 'middle'; fx.lineWidth = 10; fx.strokeStyle = 'rgba(0,0,0,.6)';
+    const tx = ox + Math.cos(r) * (L + 30), ty = oy - Math.sin(r) * (L + 30); fx.strokeText(AIM.ctrl.shotAngle + '˚', tx, ty); fx.fillStyle = '#fff'; fx.fillText(AIM.ctrl.shotAngle + '˚', tx, ty);
+    fx.restore();
+  }
 }
 
 /* ---------------- scene loading ---------------- */
