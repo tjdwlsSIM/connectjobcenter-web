@@ -325,11 +325,34 @@ function dropdownOpen(c) {
   chain.forEach(x => x.el.style.zIndex = 50);
   r.parent.el.appendChild(blocker); blocker.style.zIndex = 40;
   tmpl.relayout(); content.relayout();
+  const ctrl = ballCtrl(); if (ctrl && ctrl.shotAngleDropdown === c) addAngleInput(tmpl, ctrl);
   openDD = { c, tmpl, chain };
   blocker.style.display = 'block';
 }
+/* Web addition: type any angle from 30 to 60 under the 30/45/60 list of the angle menu */
+let lastPointerType = 'mouse';
+function addAngleInput(tmpl, ctrl) {
+  const inp = document.createElement('input');
+  inp.className = 'angle-input'; inp.type = 'text'; inp.inputMode = 'numeric'; inp.maxLength = 2; inp.autocomplete = 'off';
+  inp.placeholder = '30~60'; inp.setAttribute('aria-label', '각도 직접 입력 (30~60)'); inp.enterKeyHint = 'done';
+  inp.value = String(Math.round(ctrl.shotAngle));
+  tmpl.el.appendChild(inp);
+  const apply = close => {
+    const v = parseInt(inp.value, 10);
+    if (!(v >= 30 && v <= 60)) { inp.classList.remove('bad'); void inp.offsetWidth; inp.classList.add('bad'); return false; }
+    if (!ctrl.isShot) setAngleDirect(ctrl, v);
+    if (close) dropdownClose();
+    return true;
+  };
+  inp.addEventListener('input', () => { inp.value = inp.value.replace(/[^0-9]/g, '').slice(0, 2); inp.classList.remove('bad'); });
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); apply(true); } else if (e.key === 'Escape') { e.preventDefault(); dropdownClose(); } });
+  inp.addEventListener('keyup', e => e.stopPropagation());
+  if (lastPointerType === 'mouse') setTimeout(() => { inp.focus(); inp.select(); }, 0);
+}
 function dropdownClose() {
-  if (!openDD) return; const { tmpl, chain } = openDD; tmpl.SetActive(false); chain.forEach(x => x.el.style.zIndex = '');
+  if (!openDD) return; const { tmpl, chain } = openDD;
+  const inp = tmpl.el.querySelector('.angle-input'); if (inp) { if (document.activeElement === inp) inp.blur(); inp.remove(); }
+  tmpl.SetActive(false); chain.forEach(x => x.el.style.zIndex = '');
   openDD = null; blocker.style.display = 'none';
 }
 function findPath(n, path) { for (const p of path) { n = n && n.find(p); } return n; }
@@ -419,6 +442,8 @@ function sliderFromPointer(c, e) {
   sliderSet(c, c.min + Math.max(0, Math.min(1, t)) * (c.max - c.min));
 }
 stage.addEventListener('pointerdown', e => {
+  lastPointerType = e.pointerType || 'mouse';
+  if (e.target && e.target.tagName === 'INPUT') { unlockAudio(); return; }
   unlockAudio(); Input.mouse = stagePoint(e); Input.mDown = true; Input.mHeld = true;
   if (e.target === blocker) { dropdownClose(); return; }
   const tg = uiTarget(e.target);
@@ -454,9 +479,10 @@ function releaseFire(e) {
   return true;
 }
 stage.addEventListener('contextmenu', e => e.preventDefault()); // long-press menu on phones
-['touchstart', 'touchmove', 'touchend'].forEach(t => stage.addEventListener(t, e => { if (e.cancelable) e.preventDefault(); }, { passive: false }));
+['touchstart', 'touchmove', 'touchend'].forEach(t => stage.addEventListener(t, e => { if (e.target && e.target.tagName === 'INPUT') return; if (e.cancelable) e.preventDefault(); }, { passive: false }));
 stage.addEventListener('pointercancel', e => { releaseFire(e); dragSlider = null; pressNode = null; });
 stage.addEventListener('pointerup', e => {
+  if (e.target && e.target.tagName === 'INPUT') return;
   Input.mouse = stagePoint(e); Input.mUp = true; Input.mHeld = false;
   if (releaseFire(e)) return;
   if (dragSlider) { dragSlider = null; return; }
@@ -477,8 +503,8 @@ function keyCode(e) {
   if (e.key === 't' || e.key === 'T') return 293; // F12 is reserved by browsers; T does the same
   return null;
 }
-addEventListener('keydown', e => { const k = keyCode(e); if (k == null) return; e.preventDefault(); unlockAudio(); if (!Input.keys.has(k)) { Input.keys.add(k); Input.down.add(k); } });
-addEventListener('keyup', e => { const k = keyCode(e); if (k == null) return; e.preventDefault(); Input.keys.delete(k); Input.up.add(k); });
+addEventListener('keydown', e => { if (e.target && e.target.tagName === 'INPUT') return; const k = keyCode(e); if (k == null) return; e.preventDefault(); unlockAudio(); if (!Input.keys.has(k)) { Input.keys.add(k); Input.down.add(k); } });
+addEventListener('keyup', e => { if (e.target && e.target.tagName === 'INPUT') return; const k = keyCode(e); if (k == null) return; e.preventDefault(); Input.keys.delete(k); Input.up.add(k); });
 const GetKeyDown = k => Input.down.has(k), GetKeyUp = k => Input.up.has(k);
 let audioUnlocked = false;
 function unlockAudio() { if (audioUnlocked) return; audioUnlocked = true; if (S && S.pendingAudio) { S.pendingAudio.forEach(playSource); S.pendingAudio = []; } }

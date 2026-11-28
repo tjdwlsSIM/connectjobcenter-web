@@ -26,6 +26,11 @@ body{-webkit-user-select:none;user-select:none;touch-action:none;-webkit-tap-hig
 .prs{filter:brightness(.78)}
 #fx{position:absolute;left:0;top:0;width:1920px;height:1080px;pointer-events:none}
 #blocker{position:absolute;inset:0;display:none;pointer-events:auto}
+.angle-input{position:absolute;left:0;top:calc(100% + 4px);width:100%;min-width:140px;height:70px;box-sizing:border-box;margin:0;padding:0 10px;border:4px solid #e8c200;border-radius:6px;background:rgba(20,20,20,.92);color:#fff;font:30px "NanumBarunGothicBold",sans-serif;text-align:center;outline:none;pointer-events:auto;-webkit-user-select:text;user-select:text;touch-action:manipulation}
+.angle-input::placeholder{color:rgba(255,255,255,.45)}
+.angle-input:focus{box-shadow:0 0 0 4px rgba(232,194,0,.35)}
+.angle-input.bad{border-color:#ff3b30;animation:shake .25s}
+@keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
 #tap{position:absolute;inset:0;display:none;place-items:center;background:rgba(0,0,0,.55);color:#fff;font:700 44px "NanumBarunGothicBold",sans-serif;cursor:pointer;z-index:99999}
 </style>
 </head>
