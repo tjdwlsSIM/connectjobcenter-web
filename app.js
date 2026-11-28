@@ -8,14 +8,27 @@ const stage = document.getElementById('stage');
    On a portrait phone the stage is turned 90 degrees so the game still fills the screen. ---- */
 const VIEW = { s: 1, rot: false };
 function viewSize() { const vv = window.visualViewport; return vv ? [vv.width, vv.height] : [innerWidth, innerHeight]; }
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+// phones/tablets: use the real device orientation (not the view size, which the on-screen keyboard changes)
+function devicePortrait(W, H) {
+  if (TOUCH) {
+    const t = screen.orientation && screen.orientation.type;
+    if (t) return t.startsWith('portrait');
+    if (typeof window.orientation === 'number') return window.orientation % 180 === 0;
+  }
+  return H > W * 1.05;
+}
 function fit() {
-  const [W, H] = viewSize(); const rot = H > W * 1.05;
+  const [W, H] = viewSize();
+  // while typing an angle the phone keyboard shrinks the view height: keep the current orientation
+  const typing = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('angle-input');
+  const rot = typing && VIEW.s ? VIEW.rot : devicePortrait(W, H);
   const s = rot ? Math.min(H / 1920, W / 1080) : Math.min(W / 1920, H / 1080);
   VIEW.s = s; VIEW.rot = rot;
   stage.style.transform = `translate(-50%,-50%) ${rot ? 'rotate(90deg) ' : ''}scale(${s})`;
 }
 new ResizeObserver(fit).observe(document.body); addEventListener('orientationchange', () => setTimeout(fit, 250));
-if (window.visualViewport) visualViewport.addEventListener('resize', fit); fit();
+if (window.visualViewport) visualViewport.addEventListener('resize', fit); if (screen.orientation) screen.orientation.addEventListener('change', () => setTimeout(fit, 100)); fit();
 // screen (client) coordinates -> stage coordinates (1920x1080, y down), aware of the portrait rotation
 function clientToStage(cx, cy) {
   const [W, H] = viewSize(); const ox = cx - W / 2, oy = cy - H / 2, s = VIEW.s;
@@ -291,12 +304,16 @@ function sliderVisual(c) {
   if (fill) { fill.amin = [a0, 0]; fill.amax = [a1, 1]; fill.relayout(); }
   if (handle) { handle.amin = [h, 0]; handle.amax = [h, 1]; handle.relayout(); }
 }
-function dropdownSet(c, v, notify = true) {
-  v = Math.max(0, Math.min(c.options.length - 1, v | 0));
-  const changed = v !== c.value; c.value = v;
+// Same as UnityEngine.UI.Dropdown.Set(value, sendCallback): returns early only when the *requested* value equals the
+// current one; otherwise it clamps, refreshes the caption and always invokes onValueChanged (even if the clamped value
+// is unchanged). The original Green arrow keys depend on this: set_value(4) always re-selects "60".
+function dropdownSet(c, v, notify = true, init = false) {
+  v = v | 0;
+  if (!init && v === c.value) return;
+  c.value = Math.max(0, Math.min(c.options.length - 1, v));
   const cap = S.byComp.get(c.caption) || (S.byTr.get(c.caption) && S.byTr.get(c.caption).comps.Text);
-  const capNode = cap ? cap.node : null; if (capNode) capNode.setText(c.options[v] || '');
-  if (changed && notify) invoke(c.onChange, v);
+  const capNode = cap ? cap.node : null; if (capNode) capNode.setText(c.options[c.value] || '');
+  if (notify) invoke(c.onChange, c.value);
 }
 let openDD = null;
 function dropdownOpen(c) {
@@ -325,7 +342,7 @@ function dropdownOpen(c) {
   chain.forEach(x => x.el.style.zIndex = 50);
   r.parent.el.appendChild(blocker); blocker.style.zIndex = 40;
   tmpl.relayout(); content.relayout();
-  const ctrl = ballCtrl(); if (ctrl && ctrl.shotAngleDropdown === c) addAngleInput(tmpl, ctrl);
+  const ctrl = ballCtrl(); if (ctrl instanceof BallController && ctrl.shotAngleDropdown === c) addAngleInput(tmpl, ctrl); // Black only
   openDD = { c, tmpl, chain };
   blocker.style.display = 'block';
 }
@@ -393,8 +410,8 @@ function invoke(calls, dynArg) {
     const arg = k.mode === 5 ? k.s : k.mode === 6 ? k.b : k.mode === 3 ? k.i : dynArg;
     if (k.t && k.t.startsWith('GO:')) { const go = S.all.find(n => n.name === k.t.slice(3)); if (k.m === 'SetActive' && go) go.SetActive(arg); continue; }
     if (k.t === 'AudioSource') { const src = S.all.find(n => n.comps.AudioSource && n.comps.AudioSource.clip === 'Beep'); if (src) playSource(src.comps.AudioSource); continue; }
-    if (!k.m) continue;
-    for (const sc of S.scripts) { if (typeof sc[k.m] === 'function' && (!k.t || k.t === sc.constructor.name)) { sc[k.m](arg); break; } }
+    if (!k.m || !k.t) continue;   // Unity skips persistent calls whose target is missing (Green dropdowns point at nothing)
+    for (const sc of S.scripts) { if (typeof sc[k.m] === 'function' && k.t === sc.constructor.name) { sc[k.m](arg); break; } }
   }
 }
 
@@ -461,7 +478,7 @@ stage.addEventListener('pointerdown', e => {
   if (tg && tg.kind === 'slider') { dragSlider = tg.c; sliderFromPointer(tg.c, e); stage.setPointerCapture(e.pointerId); return; }
   if (!tg && aimPointer === null && firePointer === null && isGameWorld(e.target)) {
     const ctrl = ballCtrl();
-    if (ctrl && !ctrl.isShot && onTank(ctrl, stagePoint(e))) {           // touch the tank -> aim
+    if (ctrl instanceof BallController && !ctrl.isShot && onTank(ctrl, stagePoint(e))) {   // Black only: touch the tank -> aim (Green keeps the original fixed angle)
       aimPointer = e.pointerId; try { stage.setPointerCapture(e.pointerId); } catch (x) {}
       AIM.on = true; AIM.ctrl = ctrl; aimUpdate(e); return;
     }
@@ -579,7 +596,7 @@ function buildScene(level) {
   // physics bodies
   for (const n of S.all) if (n.comps.Rigidbody2D) S.bodies.push({ n, rb: n.comps.Rigidbody2D, vel: [0, 0], box: n.comps.BoxCollider2D });
   // initial widget visuals
-  for (const n of S.all) { if (n.comps.Slider) sliderVisual(n.comps.Slider); if (n.comps.Dropdown) dropdownSet(n.comps.Dropdown, n.comps.Dropdown.value, false); }
+  for (const n of S.all) { if (n.comps.Slider) sliderVisual(n.comps.Slider); if (n.comps.Dropdown) dropdownSet(n.comps.Dropdown, n.comps.Dropdown.value, false, true); }
   // scripts
   for (const n of S.all) for (const c of n.compList) { const K = SCRIPTS[c.type]; if (K) { const s = new K(n, c.fields || {}); s.node = n; S.scripts.push(s); c.instance = s; } }
   for (const s of S.scripts) s.Awake && s.Awake();
@@ -840,6 +857,9 @@ class BallController extends BallBase {
 }
 
 class P_BallController extends BallBase {
+  // Green: angle is locked at 30 deg — every way of changing it (arrows, dropdown, input, aim) is ignored
+  get shotAngle() { return 30; }
+  set shotAngle(v) { }
   constructor(n, f) {
     super(); this.f = f;
     this.tankType = f.tankType; this.shotVelocity = f.shotVelocity; this.shotAngle = f.shotAngle; this.BallSize = f.BallSize; this.PowerLimit = f.PowerLimit; this.GunLength = f.GunLength;
@@ -863,8 +883,7 @@ class P_BallController extends BallBase {
   Update() {
     if (GetKeyDown(32)) this.BulletFlag = true;
     if (GetKeyUp(32)) { this.BulletFlag = false; if (!this.isShot) this.ShotBallCor = StartCoroutine(this, this.ShotBall()); }
-    if (GetKeyDown(273) && !this.isShot && this.shotAngle < 60) { dropdownSet(this.shotAngleDropdown, 4); this.shotAngle += 1; this.shotAngleLable.setText(fmt00(this.shotAngle)); }
-    if (GetKeyDown(274) && !this.isShot && this.shotAngle > 30) { dropdownSet(this.shotAngleDropdown, 4); this.shotAngle -= 1; this.shotAngleLable.setText(fmt00(this.shotAngle)); }
+    // (Green: arrow keys do not change the angle — fixed at 30)
     if (GetKeyDown(293)) { if (this.tankType === 0) this.PopUpNTanktoPTank.SetActive(true); else this.PopUpPTanktoNTank.SetActive(true); }
     this.BulletRectTransform = this.Bullet.anchoredPosition;
     if (this.BulletFlag && !this.isShot) {
