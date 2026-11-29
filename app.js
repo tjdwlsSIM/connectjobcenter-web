@@ -394,6 +394,8 @@ function findPath(n, path) { for (const p of path) { n = n && n.find(p); } retur
 function updateScrollbars(contentNode) {
   const vp = contentNode.parent, sv = vp && vp.parent; if (!sv || !sv.comps.ScrollRect) return;
   const bar = sv.find('Scrollbar Vertical'); if (!bar) return;
+  sv._scroll = { content: contentNode, vp, bar };
+  (S.scrollViews || (S.scrollViews = new Set())).add(sv);
   const need = contentNode.h > vp.h + .5 && contentNode.h > sv.h;
   if (bar.sd[0] === 0 && bar.amin[0] === bar.amax[0] && bar.amin[1] === bar.amax[1]) { bar.amin = [1, 0]; bar.amax = [1, 1]; bar.pivot = [1, 1]; bar.sd = [20, 0]; bar.ap = [0, 0]; }
   if (need !== bar.activeSelf) {
@@ -402,11 +404,42 @@ function updateScrollbars(contentNode) {
   }
   if (need) {
     const size = Math.min(1, vp.h / contentNode.h), range = contentNode.h - vp.h;
+    // Unity's ScrollRect (Elastic, the default) pulls the content back inside its bounds
+    if (contentNode.ap[1] > range || contentNode.ap[1] < 0) contentNode.anchoredPosition = [contentNode.ap[0], Math.max(0, Math.min(range, contentNode.ap[1]))];
     const v = range > 0 ? 1 - Math.max(0, Math.min(1, contentNode.ap[1] / range)) : 0;
     const handle = findPath(bar, ['Sliding Area', 'Handle']);
     if (handle) { handle.amin = [0, v * (1 - size)]; handle.amax = [1, v * (1 - size) + size]; handle.relayout(); }
   }
 }
+
+/* web: let the player scroll the record list back to the first shots (drag list / drag bar / wheel) */
+function scrollRange(sv) { const { content, vp } = sv._scroll; return Math.max(0, content.h - vp.h); }
+function scrollSet(sv, y) {
+  const { content } = sv._scroll; y = Math.max(0, Math.min(scrollRange(sv), y));
+  if (Math.abs(y - content.ap[1]) < .01) return; content.anchoredPosition = [content.ap[0], y]; updateScrollbars(content);
+}
+function scrollFromBar(drag, e) {      // move so the handle centre follows the pointer
+  const sv = drag.sv, { content, vp, bar } = sv._scroll, range = scrollRange(sv); if (range <= 0) return;
+  const r = stageRectOf(bar.el), size = Math.min(1, vp.h / content.h), track = (r.y1 - r.y0) * (1 - size); if (track <= 0) return;
+  const p = stagePoint(e)[1] - r.y0 - (r.y1 - r.y0) * size / 2 - drag.grab;
+  scrollSet(sv, Math.max(0, Math.min(1, p / track)) * range);
+}
+let dragScroll = null;
+// the list rows are only partly hit-testable, so find the scroll view under the pointer by its rectangle
+function scrollViewAt(e) {
+  if (!S || !S.scrollViews) return null; const p = stagePoint(e);
+  for (const sv of S.scrollViews) {
+    if (!sv._scroll || sv._scroll.content.h <= sv._scroll.vp.h + .5 || !sv.el.isConnected || !sv.el.getClientRects().length) continue;
+    let n = sv, vis = true; while (n) { if (!n.activeSelf) { vis = false; break; } n = n.parent; } if (!vis) continue;
+    const r = stageRectOf(sv.el); if (p[0] >= r.x0 && p[0] <= r.x1 && p[1] >= r.y0 && p[1] <= r.y1) return sv;
+  }
+  return null;
+}
+stage.addEventListener('wheel', e => {
+  let tg = uiTarget(e.target); if (!tg || tg.kind === 'scroll') { const sv = scrollViewAt(e); tg = sv ? { kind: 'scroll', n: sv } : null; } if (!tg || tg.kind !== 'scroll') return;
+  e.preventDefault(); const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
+  scrollSet(tg.n, tg.n._scroll.content.ap[1] + e.deltaY * k * .6);
+}, { passive: false });
 
 /* ---------------- persistent calls (Button.onClick etc.) ---------------- */
 function invoke(calls, dynArg) {
@@ -461,6 +494,7 @@ function uiTarget(el) {
     const d = n.comps.Dropdown; if (d && d.enabled) return { kind: 'dropdown', n, c: d };
     if (n._dd) return { kind: 'item', n };
     const s = n.comps.Slider; if (s && s.enabled && s.interactable) return { kind: 'slider', n, c: s };
+    if (n.comps.ScrollRect && n._scroll && n._scroll.content.h > n._scroll.vp.h + .5) return { kind: 'scroll', n };
     if (n.comps.Toggle) return null;
     n = n.parent;
   }
@@ -478,8 +512,21 @@ stage.addEventListener('pointerdown', e => {
   if (e.target && e.target.tagName === 'INPUT') { unlockAudio(); return; }
   unlockAudio(); Input.mouse = stagePoint(e); Input.mDown = true; Input.mHeld = true;
   if (e.target === blocker) { dropdownClose(); return; }
-  const tg = uiTarget(e.target);
+  let tg = uiTarget(e.target);
+  if (!tg || tg.kind === 'scroll') { const sv = scrollViewAt(e); if (sv) tg = { kind: 'scroll', n: sv }; else if (tg) tg = null; }
   if (tg && tg.kind === 'slider') { dragSlider = tg.c; sliderFromPointer(tg.c, e); stage.setPointerCapture(e.pointerId); return; }
+  if (tg && tg.kind === 'scroll') {
+    const sv = tg.n, bar = sv._scroll.bar;
+    // the bar is thin (very thin on phones): accept touches a little to its left as "on the bar" too
+    const br = stageRectOf(bar.el), sp = stagePoint(e), onBar = sp[0] >= br.x0 - 30 && sp[0] <= br.x1 + 10 && sp[1] >= br.y0 && sp[1] <= br.y1;
+    dragScroll = { id: e.pointerId, sv, onBar, y0: stagePoint(e)[1], ap0: sv._scroll.content.ap[1], grab: 0 };
+    if (onBar) {   // grabbed the handle: keep the grab offset; clicked the track: jump there
+      const h = findPath(bar, ['Sliding Area', 'Handle']); const hr = h && stageRectOf(h.el), py = stagePoint(e)[1];
+      if (hr && py >= hr.y0 && py <= hr.y1) dragScroll.grab = py - (hr.y0 + hr.y1) / 2; else scrollFromBar(dragScroll, e);
+    }
+    try { stage.setPointerCapture(e.pointerId); } catch (x) {}
+    return;
+  }
   if (!tg && aimPointer === null && firePointer === null && isGameWorld(e.target)) {
     const ctrl = ballCtrl();
     if (ctrl instanceof BallController && !ctrl.isShot && onTank(ctrl, stagePoint(e))) {   // Black only: touch the tank -> aim (Green keeps the original fixed angle)
@@ -495,6 +542,10 @@ stage.addEventListener('pointerdown', e => {
 });
 stage.addEventListener('pointermove', e => {
   Input.mouse = stagePoint(e); if (dragSlider) sliderFromPointer(dragSlider, e);
+  if (dragScroll && e.pointerId === dragScroll.id) {
+    if (dragScroll.onBar) scrollFromBar(dragScroll, e); else scrollSet(dragScroll.sv, dragScroll.ap0 - (stagePoint(e)[1] - dragScroll.y0));
+    return;
+  }
   if (aimPointer !== null && e.pointerId === aimPointer) { aimUpdate(e); return; }
   const tg = e.pointerType === 'mouse' ? uiTarget(e.target) : null; const g = tg && tg.kind === 'button' && tg.n.gfx;
   if (hoverG && hoverG !== g) hoverG.classList.remove('hov'); if (g) { g.classList.add('hov'); hoverG = g; } else hoverG = null;
@@ -512,10 +563,11 @@ function releaseFire(e) {
 }
 stage.addEventListener('contextmenu', e => e.preventDefault()); // long-press menu on phones
 ['touchstart', 'touchmove', 'touchend'].forEach(t => stage.addEventListener(t, e => { if (e.target && e.target.tagName === 'INPUT') return; if (e.cancelable) e.preventDefault(); }, { passive: false }));
-stage.addEventListener('pointercancel', e => { releaseFire(e); dragSlider = null; pressNode = null; });
+stage.addEventListener('pointercancel', e => { releaseFire(e); dragSlider = null; dragScroll = null; pressNode = null; });
 stage.addEventListener('pointerup', e => {
   if (e.target && e.target.tagName === 'INPUT') return;
   Input.mouse = stagePoint(e); Input.mUp = true; Input.mHeld = false;
+  if (dragScroll && e.pointerId === dragScroll.id) { dragScroll = null; return; }
   if (releaseFire(e)) return;
   if (dragSlider) { dragSlider = null; return; }
   document.querySelectorAll('.prs').forEach(x => x.classList.remove('prs'));
